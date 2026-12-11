@@ -62,6 +62,7 @@ def test_accept_each_round_and_no_replay(db, user, accept_round):
             (round_number, "DEAL" if round_number == accept_round else "NO_DEAL"),
         )
     assert g.status == "COMPLETE"
+    assert all("player" in c for c in game.public_game(db, g)["cases"])
     assert game.entry_slots(db, db.get(WeeklyEntry, g.entry_id))[0].player_id == g.awarded_player_id
     with pytest.raises(RuleError):
         game.start_game(db, user, SLOTS[0])
@@ -218,6 +219,7 @@ def test_expiration_and_restart(db, user):
         game.act(db, user, g.id, "select", 1, g.version)
     assert error.value.status == 410
     assert g.status == "EXPIRED"
+    assert all("player" in c for c in game.public_game(db, g)["cases"])
     replacement = game.start_game(db, user, SLOTS[0])
     db.commit()
     assert replacement.id != g.id

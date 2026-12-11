@@ -485,10 +485,8 @@ def public_game(db: Session, game: DealGame):
             "status": case.status,
             "is_user_case": case.case_number == game.selected_case_number,
         }
-        # Only reveal the original user case after an accepted deal; other closed cases remain hidden.
-        reveal = case.status != "CLOSED" or (
-            game.status == Status.COMPLETE and item["is_user_case"]
-        )
+        # Once the game is finished (completed or expired), reveal every case.
+        reveal = case.status != "CLOSED" or game.status in {Status.COMPLETE, Status.EXPIRED}
         if reveal:
             item["player"] = public_player(
                 players[case.player_id],
