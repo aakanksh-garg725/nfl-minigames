@@ -1879,6 +1879,9 @@ img {
 .complete-card .button {
   width: 100%;
 }
+.complete-card .button + .button {
+  margin-top: 10px;
+}
 .offers-panel .panel-heading {
   padding: 19px 16px;
 }

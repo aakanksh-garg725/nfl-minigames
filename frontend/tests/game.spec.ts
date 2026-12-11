@@ -378,6 +378,11 @@ test("responsive six-slot game, reload, offer decisions, lineup and standings", 
         fullPage: true,
       });
     }
+    await lockedPopup.getByRole("button", { name: "View the board" }).click();
+    await expect(lockedPopup).toHaveCount(0);
+    await expect(page.locator(".case-tile.revealed")).toHaveCount(12);
+    await page.getByRole("button", { name: "Show result" }).click();
+    await expect(lockedPopup).toBeVisible();
     await lockedPopup.getByRole("link").click();
     await page.waitForURL("**/play");
     await page.setViewportSize({ width: 1440, height: 1080 });

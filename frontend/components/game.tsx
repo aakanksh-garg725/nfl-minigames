@@ -9,6 +9,7 @@ import {
   BriefcaseBusiness,
   Check,
   Clock3,
+  LayoutGrid,
   Phone,
   ShieldCheck,
   Trophy,
@@ -111,6 +112,9 @@ export function GameView({ gameId }: { gameId: string }) {
   } | null>(null);
   const revealing =
     revealPause?.gameId === gameId && revealPause?.version === g?.version;
+  // Lets a finished game hide its result popup to show the fully revealed board.
+  const [boardGameId, setBoardGameId] = useState<string | null>(null);
+  const viewingBoard = boardGameId === gameId;
   const focusRef = useRef<HTMLHeadingElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const activeOffer = g?.status.startsWith("OFFER_")
@@ -122,7 +126,7 @@ export function GameView({ gameId }: { gameId: string }) {
       ? `offer-${activeOffer.offer_number}`
       : g?.status === "FINAL_CHOICE"
         ? "final-choice"
-        : g?.status === "COMPLETE" && g.awarded_player
+        : g?.status === "COMPLETE" && g.awarded_player && !viewingBoard
           ? "player-locked"
           : undefined;
   const action = useMutation({
@@ -400,7 +404,7 @@ export function GameView({ gameId }: { gameId: string }) {
                 </div>
               </div>
             )}
-            {completed && g.awarded_player && (
+            {completed && g.awarded_player && !viewingBoard && (
               <div className="game-popup-overlay">
                 <div
                   className="complete-card game-popup-dialog"
@@ -431,6 +435,13 @@ export function GameView({ gameId }: { gameId: string }) {
                     {week?.next_slot ? "Next lineup slot" : "View your lineup"}
                     <ArrowRight size={17} />
                   </Link>
+                  <button
+                    type="button"
+                    className="button secondary"
+                    onClick={() => setBoardGameId(gameId)}
+                  >
+                    <LayoutGrid size={17} /> View the board
+                  </button>
                 </div>
               </div>
             )}
@@ -443,6 +454,22 @@ export function GameView({ gameId }: { gameId: string }) {
                   Take a look at your last reveal. Your next decision is coming
                   up.
                 </span>
+              </div>
+            )}
+            {completed && g.awarded_player && viewingBoard && (
+              <div className="case-hint">
+                <Trophy size={16} />
+                <span>
+                  {g.awarded_player.name} locked in at {g.slot}. Every case is
+                  revealed.
+                </span>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => setBoardGameId(null)}
+                >
+                  Show result
+                </button>
               </div>
             )}
             {g.status === "EXPIRED" && (
