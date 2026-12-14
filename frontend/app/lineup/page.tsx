@@ -2,7 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, points } from "@/lib/api";
 import type { Lineup } from "@/lib/types";
-import { useWeek } from "@/components/providers";
+import { useSport, useWeek } from "@/components/providers";
 import {
   Empty,
   ErrorNotice,
@@ -14,6 +14,7 @@ import { LineupCards } from "@/components/lineup";
 
 function CurrentLineup() {
   const week = useWeek();
+  const { config, sport } = useSport();
   const query = useQuery({
     queryKey: ["lineup"],
     queryFn: () => api<Lineup>("/lineup/current"),
@@ -27,11 +28,11 @@ function CurrentLineup() {
     <>
       <PageTitle
         eyebrow={
-          week.data
-            ? `WEEK ${week.data.week} · ${week.data.season}`
+          query.data?.week
+            ? `WEEK ${query.data.week} · ${query.data.season}`
             : "YOUR WEEKLY SIX"
         }
-        title="This is your Sunday."
+        title={sport === "nba" ? "This is your week." : "This is your Sunday."}
       >
         Your calls are made. Now it’s their turn.
       </PageTitle>
@@ -47,11 +48,13 @@ function CurrentLineup() {
         <>
           <div className="score-summary panel">
             <div>
-              <span className="eyebrow">ACTUAL FULL-PPR POINTS</span>
+              <span className="eyebrow">
+                ACTUAL {config.scoring.toUpperCase()} POINTS
+              </span>
               <strong>{points(data.entry.score)}</strong>
             </div>
             <div>
-              <small>TOTAL PROJECTED PPR</small>
+              <small>TOTAL PROJECTED {config.unit}</small>
               <strong>
                 {points(
                   data.slots.reduce(
@@ -75,7 +78,9 @@ function CurrentLineup() {
           </div>
           <LineupCards
             slots={data.slots}
-            current={week.data?.next_slot}
+            current={
+              week.data?.week === query.data?.week ? week.data?.next_slot : null
+            }
             scored
           />
           <p className="footnote">

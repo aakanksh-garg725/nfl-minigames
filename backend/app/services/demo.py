@@ -147,3 +147,95 @@ def seed_demo(db):
                 )
             )
     db.commit()
+
+
+NBA_DEMO_TEAMS = ["BOS", "NY", "LAL", "GS", "MIA", "SA", "OKC", "DEN", "DAL", "MIL"]
+NBA_DEMO_POSITIONS = [
+    ["PG"],
+    ["SG"],
+    ["PG", "SG"],
+    ["SF"],
+    ["PF"],
+    ["SF", "PF"],
+    ["C"],
+    ["PF", "C"],
+]
+
+
+def seed_nba_demo(db):
+    """Synthetic NBA practice week. Kept separate so existing practice databases gain it."""
+    if db.bind.dialect.name != "sqlite":
+        raise ValueError("Practice data is restricted to local SQLite")
+    if db.scalar(select(NFLWeek).where(NFLWeek.sport == "NBA").limit(1)):
+        return
+    now = utcnow()
+    opens, closes = now - timedelta(hours=1), now + timedelta(days=3)
+    snapshot = ProjectionSnapshot(provider="practice_nba", season=2027, week=9)
+    db.add(snapshot)
+    db.flush()
+    db.add(
+        NFLWeek(
+            sport="NBA",
+            season=2027,
+            week=9,
+            opens_at=opens,
+            closes_at=closes,
+            scoring_status="OPEN",
+            projection_snapshot_id=snapshot.id,
+        )
+    )
+    games = {}
+    for i in range(0, len(NBA_DEMO_TEAMS), 2):
+        home, away = NBA_DEMO_TEAMS[i], NBA_DEMO_TEAMS[i + 1]
+        game = NFLGame(
+            sport="NBA",
+            provider="practice_nba",
+            provider_game_id=f"demo-nba-{home}",
+            season=2027,
+            week=9,
+            home_team=home,
+            away_team=away,
+            kickoff_at=closes + timedelta(hours=i),
+            status="NOT_STARTED",
+        )
+        db.add(game)
+        db.flush()
+        games[home] = games[away] = (game, away, True)
+        games[away] = (game, home, False)
+    for index in range(120):
+        team = NBA_DEMO_TEAMS[index % len(NBA_DEMO_TEAMS)]
+        positions = NBA_DEMO_POSITIONS[index % len(NBA_DEMO_POSITIONS)]
+        game, opponent, home = games[team]
+        player = Player(
+            provider="practice_nba",
+            provider_player_id=f"nba-{index}",
+            full_name=f"Practice {'/'.join(positions)} {index + 1}",
+            position=positions[0],
+            fantasy_positions=positions,
+            team=team,
+            active=True,
+        )
+        db.add(player)
+        db.flush()
+        count = 3 + index % 2
+        db.add(
+            Projection(
+                snapshot_id=snapshot.id,
+                player_id=player.id,
+                season=2027,
+                week=9,
+                position=positions[0],
+                team=team,
+                opponent="",
+                nfl_game_id=game.id,
+                kickoff_at=game.kickoff_at,
+                projected_ppr=(Decimal("55") - Decimal(index) * Decimal("0.4")) * count,
+                raw_payload={
+                    "games": [
+                        {"id": f"demo-{n}", "opponent": opponent, "home": home}
+                        for n in range(count)
+                    ]
+                },
+            )
+        )
+    db.commit()

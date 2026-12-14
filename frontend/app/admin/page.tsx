@@ -1,4 +1,5 @@
 "use client";
+import { useSport } from "@/components/providers";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, post } from "@/lib/api";
@@ -22,6 +23,7 @@ type Health = {
   snapshots: { id: string; season: number; week: number; fetched_at: string }[];
 };
 function Admin() {
+  const { config } = useSport();
   const profile = useQuery({
     queryKey: ["profile"],
     queryFn: () => api<Profile>("/profile"),
@@ -103,7 +105,7 @@ function Admin() {
                 name="week"
                 type="number"
                 min={1}
-                max={18}
+                max={config.maxWeek}
                 defaultValue={3}
                 required
               />
@@ -148,7 +150,7 @@ function Admin() {
                 name="week"
                 defaultValue={3}
                 min={1}
-                max={18}
+                max={config.maxWeek}
                 required
               />
             </label>

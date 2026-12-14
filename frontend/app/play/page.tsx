@@ -5,12 +5,15 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, Clock3 } from "lucide-react";
 import { api, ApiError, easternTime, post } from "@/lib/api";
 import type { DealGame, Profile } from "@/lib/types";
-import { useWeek } from "@/components/providers";
+import { useSport, useWeek } from "@/components/providers";
+import { slotLabel } from "@/lib/sport";
 import { ErrorNotice, Loading, PageTitle, RequireAuth } from "@/components/ui";
 import { LineupCards, SlotProgress } from "@/components/lineup";
 
 function PlayHub() {
   const { data: week, error, isPending, refetch } = useWeek();
+  const { config, sport } = useSport();
+  const nba = sport === "nba";
   const router = useRouter();
   const queryClient = useQueryClient();
   const start = useMutation({
@@ -41,9 +44,11 @@ function PlayHub() {
     <>
       <PageTitle
         eyebrow={`WEEK ${week.week} · ${week.season} SEASON`}
-        title="Build your Sunday."
+        title={nba ? "Build your week." : "Build your Sunday."}
       >
-        Six spots. Six games. Every call is yours.
+        {nba
+          ? "Two guards, two forwards, a center and a 6th man. Every game they play this week counts."
+          : "Six spots. Six games. Every call is yours."}
       </PageTitle>
       <div className="hub-banner panel">
         <div>
@@ -52,12 +57,16 @@ function PlayHub() {
           </span>
           <h2>
             {filled === 6
-              ? "Your six are set. Let’s play football."
-              : `${week.next_slot} is waiting for you.`}
+              ? nba
+                ? "Your six are set. Let’s hoop."
+                : "Your six are set. Let’s play football."
+              : `${slotLabel(config, week.next_slot ?? "")} is waiting for you.`}
           </h2>
           <p>
             {filled === 6
-              ? "Actual full-PPR points will determine your weekly score."
+              ? nba
+                ? "Actual ESPN fantasy points from every game this week determine your score."
+                : "Actual full-PPR points will determine your weekly score."
               : "Choose a case, hear the Dealer out, and lock in your player."}
           </p>
         </div>
@@ -75,17 +84,14 @@ function PlayHub() {
               ? "Opening the vault…"
               : week.active_game_id
                 ? "Resume your game"
-                : `Play for ${week.next_slot}`}
+                : `Play for ${slotLabel(config, week.next_slot ?? "")}`}
             <ArrowRight size={17} />
           </button>
         )}
       </div>
       <ErrorNotice error={start.error} />
       {!week.is_open && (
-        <div className="info-notice">
-          This week’s lineup window is closed. New contests open Tuesday at 9 AM
-          ET.
-        </div>
+        <div className="info-notice">{config.closedNotice}</div>
       )}
       <SlotProgress slots={week.slots} current={week.next_slot} />
       <div className="section-subtitle">

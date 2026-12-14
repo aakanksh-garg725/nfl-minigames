@@ -3,6 +3,7 @@
 import hashlib
 import random
 import secrets
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -36,10 +37,12 @@ class Status(StrEnum):
 SLOTS = tuple(Slot)
 POOL_TIER_COUNT = 10
 CASE_COUNT = 12
-EXTRA_PLAYER_TIERS = {2, 4}
-# Larger tiers come first, so 14 players give tiers 2 and 4 two members each.
-MIN_POOL_SIZE = POOL_TIER_COUNT + max(EXTRA_PLAYER_TIERS)
-ALGORITHM_VERSION = "risk-v4-10tiers-extra2and4"
+# Each board gets two extra players. The first comes from tier 1 (1/3) or tier 2 (2/3);
+# the second from tier 3 or tier 4 (50/50). Weights are per-tier relative odds.
+EXTRA_PLAYER_DRAWS = (((1, 1), (2, 2)), ((3, 1), (4, 1)))
+# Larger tiers come first, so 14 players give tiers 1-4 two members each.
+MIN_POOL_SIZE = POOL_TIER_COUNT + max(t for draw in EXTRA_PLAYER_DRAWS for t, _ in draw)
+ALGORITHM_VERSION = "risk-v5-10tiers-extra1or2-3or4"
 DEALER_ALGORITHM_VERSION = "ev-sd-jitter-v1"
 MIN_GAME_PROJECTION = Decimal("3.0")
 ROUND_QUOTAS = (4, 3, 2, 1)
@@ -71,6 +74,8 @@ class Candidate:
     position: str
     kickoff_at: datetime
     active: bool = True
+    # Multi-position eligibility (NBA). Empty means the single `position`.
+    positions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -82,19 +87,31 @@ class SelectedPlayer:
     case_number: int
 
 
-def is_playable_projection(projection: Decimal) -> bool:
-    return projection.is_finite() and projection >= MIN_GAME_PROJECTION
+def is_playable_projection(projection: Decimal, minimum: Decimal = MIN_GAME_PROJECTION) -> bool:
+    return projection.is_finite() and projection >= minimum
 
 
-def build_eligible_pool(players, slot: Slot, rostered: set[str], now: datetime):
-    allowed = {"RB", "WR", "TE"} if slot == Slot.FLEX else {slot.value.rstrip("12")}
+def slot_positions(slot) -> set[str]:
+    slot = Slot(slot)
+    return {"RB", "WR", "TE"} if slot == Slot.FLEX else {slot.value.rstrip("12")}
+
+
+def build_eligible_pool(
+    players,
+    slot,
+    rostered: set[str],
+    now: datetime,
+    allowed: set[str] | frozenset[str] | None = None,
+    minimum: Decimal = MIN_GAME_PROJECTION,
+):
+    allowed = slot_positions(slot) if allowed is None else allowed
     return sorted(
         (
             p
             for p in players
             if p.active
-            and p.position in allowed
-            and is_playable_projection(p.projection)
+            and allowed.intersection(p.positions or (p.position,))
+            and is_playable_projection(p.projection, minimum)
             and p.id not in rostered
             and p.kickoff_at > now
         ),
@@ -114,22 +131,31 @@ def split_into_10_tiers(players):
     return tiers
 
 
-def create_board(pool, seed: str | None = None):
+def create_board(pool, seed: str | None = None, minimum: Decimal = MIN_GAME_PROJECTION):
     # Defend this boundary as well as the shared case/Dealer eligibility filter.
     pool = sorted(
-        (p for p in pool if is_playable_projection(p.projection)),
+        (p for p in pool if is_playable_projection(p.projection, minimum)),
         key=lambda p: (-p.projection, p.id),
     )
     seed = seed or secrets.token_hex(32)
     rng = random.Random(seed)
     ranks = {p.id: i + 1 for i, p in enumerate(pool)}
     tiers = split_into_10_tiers(pool)
+    if len(pool) < MIN_POOL_SIZE:
+        raise RuleError(
+            "At least 14 eligible players are required so each bonus tier has two players.",
+            503,
+        )
+    extra = Counter(
+        rng.choices([t for t, _ in draw], weights=[w for _, w in draw])[0]
+        for draw in EXTRA_PLAYER_DRAWS
+    )
     selected = []
     for number, tier in enumerate(tiers, 1):
-        count = 2 if number in EXTRA_PLAYER_TIERS else 1
+        count = 1 + extra[number]
         if len(tier) < count:
             raise RuleError(
-                "At least 14 eligible players are required so tiers 2 and 4 each have two players.",
+                "At least 14 eligible players are required so each bonus tier has two players.",
                 503,
             )
         selected.extend((p, number) for p in rng.sample(tier, count))
@@ -187,9 +213,13 @@ def calculate_dealer_target(projections, random_factor: Decimal = Decimal("1")) 
     )
 
 
-def find_closest_offer_player(candidates, target: Decimal, excluded: set[str]):
+def find_closest_offer_player(
+    candidates, target: Decimal, excluded: set[str], minimum: Decimal = MIN_GAME_PROJECTION
+):
     candidates = [
-        p for p in candidates if p.id not in excluded and is_playable_projection(p.projection)
+        p
+        for p in candidates
+        if p.id not in excluded and is_playable_projection(p.projection, minimum)
     ]
     if not candidates:
         raise RuleError("No eligible Dealer candidates remain", 503)

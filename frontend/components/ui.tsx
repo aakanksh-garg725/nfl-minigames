@@ -10,9 +10,18 @@ import {
 import { useState } from "react";
 import { teamLogo } from "@/lib/teams";
 import type { Player } from "@/lib/types";
-import { useAuth } from "./providers";
+import { useAuth, useSport } from "./providers";
 
 export function PlayerMatchup({ player }: { player: Player }) {
+  if (typeof player.games === "number")
+    return (
+      <span
+        className="player-matchup"
+        title={player.schedule?.join(", ") || undefined}
+      >
+        {` · ${player.games} game${player.games === 1 ? "" : "s"}`}
+      </span>
+    );
   if (!player.opponent || typeof player.is_home !== "boolean") return null;
   return (
     <span className="player-matchup">
@@ -21,8 +30,17 @@ export function PlayerMatchup({ player }: { player: Player }) {
   );
 }
 
-export function TeamLogo({ team, size = 36 }: { team: string; size?: number }) {
+export function TeamLogo({
+  team,
+  size = 36,
+  sport,
+}: {
+  team: string;
+  size?: number;
+  sport?: "nfl" | "nba";
+}) {
   const [failed, setFailed] = useState(false);
+  const current = useSport().sport;
   return (
     <span className="team-logo" style={{ width: size, height: size }}>
       {failed || team === "NFL" ? (
@@ -30,7 +48,7 @@ export function TeamLogo({ team, size = 36 }: { team: string; size?: number }) {
       ) : (
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={teamLogo(team)}
+          src={teamLogo(team, sport ?? current)}
           alt={`${team} team logo`}
           width={size}
           height={size}

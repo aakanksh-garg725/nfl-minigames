@@ -11,6 +11,7 @@ from app.core.config import get_settings
 from app.core.db import SessionLocal, engine
 from app.core.logging import JSONFormatter
 from app.providers.espn import ESPNProvider
+from app.providers.espn_nba import ESPNNBAProvider
 from app.services.ingestion import run_sync
 
 log = logging.getLogger(__name__)
@@ -44,6 +45,21 @@ def refresh_current_projections(db, provider):
         return {"season": season, "week": week, **result}
 
 
+def refresh_nba_projections(db, provider):
+    """Refresh the NBA week being played, but only while its lineup window is open."""
+    from app.core.time import aware, utcnow
+    from app.services.nba_ingestion import sync_nba_schedule
+
+    with sync_lock(db):
+        season, week = provider.get_state()
+        nba_week, _ = sync_nba_schedule(db, provider, season, week)
+        db.commit()
+        if not aware(nba_week.opens_at) <= utcnow() < aware(nba_week.closes_at):
+            return {"season": season, "week": week, "players": 0, "snapshot_id": None}
+        result = run_sync(db, provider, "projections", season, week)
+        return {"season": season, "week": week, **result}
+
+
 def configure_job_logging():
     LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
     handler = RotatingFileHandler(LOG_PATH, maxBytes=1_000_000, backupCount=3, encoding="utf-8")
@@ -54,29 +70,38 @@ def configure_job_logging():
 
 def main():
     configure_job_logging()
-    provider = None
     log.info("daily_projection_refresh_started")
-    try:
-        if get_settings().demo or engine.dialect.name != "postgresql":
-            raise ValueError("Scheduled refresh requires live Postgres mode.")
-        provider = ESPNProvider()
-        with SessionLocal() as db:
-            result = refresh_current_projections(db, provider)
-        log.info(
-            "daily_projection_refresh_succeeded: season=%s week=%s players=%s",
-            result["season"],
-            result["week"],
-            result["players"],
-            extra={"snapshot_id": result["snapshot_id"], "provider": "espn"},
-        )
-        return 0
-    except Exception as error:
-        # Connection/provider exceptions can contain credentials. Never log their full text.
-        log.error("daily_projection_refresh_failed", extra={"reason": type(error).__name__})
+    if get_settings().demo or engine.dialect.name != "postgresql":
+        log.error("daily_projection_refresh_failed", extra={"reason": "ValueError"})
         return 1
-    finally:
-        if provider is not None:
-            provider.client.close()
+    code = 0
+    for provider_class, refresh in (
+        (ESPNProvider, refresh_current_projections),
+        (ESPNNBAProvider, refresh_nba_projections),
+    ):
+        provider = None
+        try:
+            provider = provider_class()
+            with SessionLocal() as db:
+                result = refresh(db, provider)
+            log.info(
+                "daily_projection_refresh_succeeded: season=%s week=%s players=%s",
+                result["season"],
+                result["week"],
+                result["players"],
+                extra={"snapshot_id": result["snapshot_id"], "provider": provider.name},
+            )
+        except Exception as error:
+            # Connection/provider exceptions can contain credentials. Never log their full text.
+            log.error(
+                "daily_projection_refresh_failed",
+                extra={"reason": type(error).__name__, "provider": provider_class.name},
+            )
+            code = 1
+        finally:
+            if provider is not None:
+                provider.client.close()
+    return code
 
 
 if __name__ == "__main__":

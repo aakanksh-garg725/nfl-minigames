@@ -33,7 +33,11 @@ def sync_schedule(db, provider, season, week):
         sunday_dates = [day + timedelta(days=(6 - day.weekday()) % 7)]
     sunday = Counter(sunday_dates).most_common(1)[0][0]
     opens, closes = weekly_window(sunday)
-    nfl_week = db.scalar(select(NFLWeek).where(NFLWeek.season == season, NFLWeek.week == week))
+    nfl_week = db.scalar(
+        select(NFLWeek).where(
+            NFLWeek.sport == "NFL", NFLWeek.season == season, NFLWeek.week == week
+        )
+    )
     if not nfl_week:
         nfl_week = NFLWeek(season=season, week=week, opens_at=opens, closes_at=closes)
         db.add(nfl_week)
@@ -49,6 +53,7 @@ def sync_schedule(db, provider, season, week):
         if not game:
             game = db.scalar(
                 select(NFLGame).where(
+                    NFLGame.sport == "NFL",
                     NFLGame.season == season,
                     NFLGame.week == week,
                     NFLGame.home_team.in_([source.home, source.away]),
@@ -166,9 +171,13 @@ def sync_results(db, provider, season, week):
 
 def run_sync(db, provider, operation, season, week):
     try:
-        result = (sync_projections if operation == "projections" else sync_results)(
-            db, provider, season, week
-        )
+        if getattr(provider, "sport", "NFL") == "NBA":
+            from app.services.nba_ingestion import sync_nba_projections, sync_nba_results
+
+            sync = sync_nba_projections if operation == "projections" else sync_nba_results
+        else:
+            sync = sync_projections if operation == "projections" else sync_results
+        result = sync(db, provider, season, week)
         db.add(
             ProviderRun(
                 provider=provider.name, operation=operation, status="SUCCESS", message=str(result)

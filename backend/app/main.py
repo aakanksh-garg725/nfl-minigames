@@ -30,6 +30,7 @@ from app.models import (
 from app.providers.base import ProviderError
 from app.providers.csv_provider import CSVProvider
 from app.providers.espn import ESPNProvider
+from app.providers.espn_nba import ESPNNBAProvider
 from app.services import game, rivalries, scoring
 from app.services.ingestion import run_sync
 from app.services.profiles import (
@@ -38,7 +39,10 @@ from app.services.profiles import (
     username_available,
     username_suggestions,
 )
-from app.services.rules import RuleError, Slot
+from app.services.rules import RuleError
+from app.services.sports import sport as sport_config
+
+Sport = Literal["nfl", "nba", "NFL", "NBA"]
 
 settings = get_settings()
 configure_logging()
@@ -55,6 +59,9 @@ async def lifespan(app):
         upgrade_practice_schema(engine)
         with SessionLocal() as db:
             seed_demo(db)
+            from app.services.demo import seed_nba_demo
+
+            seed_nba_demo(db)
     task = None
     if settings.auto_sync and not settings.demo:
         from app.worker import worker_loop
@@ -133,7 +140,7 @@ def limited_user(user=Depends(current_user)):
 
 
 class StartGame(BaseModel):
-    slot: Slot
+    slot: str = Field(min_length=1, max_length=8)
 
 
 class Versioned(BaseModel):
@@ -168,14 +175,25 @@ class RivalryDecision(BaseModel):
 
 @app.get("/api/v1/rivalries")
 def rivalry_list(
-    season: int | None = None, user=Depends(current_user), db: Session = Depends(get_db)
+    season: int | None = None,
+    sport: Sport = "nfl",
+    user=Depends(current_user),
+    db: Session = Depends(get_db),
 ):
-    return rivalries.list_rivalries(db, user, season or game.current_week(db).season)
+    code = sport_config(sport).code
+    return rivalries.list_rivalries(
+        db, user, season or game.current_week(db, sport=code).season, code
+    )
 
 
 @app.post("/api/v1/rivalries")
-def rivalry_invite(body: RivalryInvite, user=Depends(limited_user), db: Session = Depends(get_db)):
-    result = rivalries.invite(db, user, body.username)
+def rivalry_invite(
+    body: RivalryInvite,
+    sport: Sport = "nfl",
+    user=Depends(limited_user),
+    db: Session = Depends(get_db),
+):
+    result = rivalries.invite(db, user, body.username, sport=sport_config(sport).code)
     db.commit()
     return rivalries.public_rivalry(db, result, user)
 
@@ -221,6 +239,8 @@ def public_config():
 
 def week_payload(db, week, user=None):
     now = utcnow()
+    config = game.week_config(week)
+    live = game.live_week(db, now, config.code)
     entry = game.get_entry(db, user, week) if user else None
     summary = scoring.lineup(db, entry)
     active = None
@@ -232,6 +252,9 @@ def week_payload(db, week, user=None):
             .limit(1)
         )
     return {
+        "sport": config.code,
+        "slot_names": list(config.slots),
+        "live_week": {"season": live.season, "week": live.week, "status": live.scoring_status},
         "season": week.season,
         "week": week.week,
         "opens_at": aware(week.opens_at),
@@ -241,32 +264,37 @@ def week_payload(db, week, user=None):
         "data_ready": bool(week.projection_snapshot_id),
         "entry": summary["entry"],
         "slots": summary["slots"],
-        "next_slot": game.next_slot(db, entry) if entry else "RB1",
+        "next_slot": game.next_slot(db, entry) if entry else config.slots[0],
         "active_game_id": active.id if active else None,
         "mode": "practice" if settings.demo else "live",
     }
 
 
 @app.get("/api/v1/week/public")
-def public_week(db: Session = Depends(get_db)):
-    return week_payload(db, game.current_week(db))
+def public_week(sport: Sport = "nfl", db: Session = Depends(get_db)):
+    return week_payload(db, game.current_week(db, sport=sport_config(sport).code))
 
 
 @app.get("/api/v1/week/current")
-def week_current(user=Depends(current_user), db: Session = Depends(get_db)):
-    return week_payload(db, game.current_week(db), user)
+def week_current(sport: Sport = "nfl", user=Depends(current_user), db: Session = Depends(get_db)):
+    return week_payload(db, game.current_week(db, sport=sport_config(sport).code), user)
 
 
 @app.post("/api/v1/entry/start")
-def entry_start(user=Depends(limited_user), db: Session = Depends(get_db)):
-    entry = game.start_entry(db, user)
+def entry_start(sport: Sport = "nfl", user=Depends(limited_user), db: Session = Depends(get_db)):
+    entry = game.start_entry(db, user, sport=sport_config(sport).code)
     db.commit()
     return scoring.lineup(db, entry)
 
 
 @app.post("/api/v1/deal-games")
-def deal_start(body: StartGame, user=Depends(limited_user), db: Session = Depends(get_db)):
-    result = game.start_game(db, user, body.slot)
+def deal_start(
+    body: StartGame,
+    sport: Sport = "nfl",
+    user=Depends(limited_user),
+    db: Session = Depends(get_db),
+):
+    result = game.start_game(db, user, body.slot, sport=sport_config(sport).code)
     db.commit()
     return game.public_game(db, result)
 
@@ -390,13 +418,16 @@ def update_profile(body: ProfileInput, user=Depends(limited_user), db: Session =
 
 
 @app.get("/api/v1/lineup/current")
-def current_lineup(user=Depends(current_user), db: Session = Depends(get_db)):
-    week = game.current_week(db)
+def current_lineup(sport: Sport = "nfl", user=Depends(current_user), db: Session = Depends(get_db)):
+    code = sport_config(sport).code
+    # The week being scored. For NBA this stays on the live week while next week is open.
+    week = game.live_week(db, sport=code)
     data = scoring.lineup(db, game.get_entry(db, user, week))
+    data["season"], data["week"] = week.season, week.week
     data["rank"] = next(
         (
             r["rank"]
-            for r in scoring.weekly_leaderboard(db, week.season, week.week)["rows"]
+            for r in scoring.weekly_leaderboard(db, week.season, week.week, code)["rows"]
             if r["user_id"] == user
         ),
         None,
@@ -406,10 +437,19 @@ def current_lineup(user=Depends(current_user), db: Session = Depends(get_db)):
 
 @app.get("/api/v1/lineup/{season}/{week}")
 @app.get("/api/v1/history/{season}/{week}")
-def past_lineup(season: int, week: int, user=Depends(current_user), db: Session = Depends(get_db)):
+def past_lineup(
+    season: int,
+    week: int,
+    sport: Sport = "nfl",
+    user=Depends(current_user),
+    db: Session = Depends(get_db),
+):
     entry = db.scalar(
         select(WeeklyEntry).where(
-            WeeklyEntry.user_id == user, WeeklyEntry.season == season, WeeklyEntry.week == week
+            WeeklyEntry.user_id == user,
+            WeeklyEntry.season == season,
+            WeeklyEntry.week == week,
+            WeeklyEntry.game_type == sport_config(sport).game_type,
         )
     )
     if not entry:
@@ -418,23 +458,26 @@ def past_lineup(season: int, week: int, user=Depends(current_user), db: Session 
 
 
 @app.get("/api/v1/history")
-def history(user=Depends(current_user), db: Session = Depends(get_db)):
+def history(sport: Sport = "nfl", user=Depends(current_user), db: Session = Depends(get_db)):
     entries = db.scalars(
         select(WeeklyEntry)
-        .where(WeeklyEntry.user_id == user)
+        .where(
+            WeeklyEntry.user_id == user,
+            WeeklyEntry.game_type == sport_config(sport).game_type,
+        )
         .order_by(WeeklyEntry.season.desc(), WeeklyEntry.week.desc())
     ).all()
     return [scoring.lineup(db, entry) for entry in entries]
 
 
 @app.get("/api/v1/leaderboards/weekly")
-def weekly_board(season: int, week: int, db: Session = Depends(get_db)):
-    return scoring.weekly_leaderboard(db, season, week)
+def weekly_board(season: int, week: int, sport: Sport = "nfl", db: Session = Depends(get_db)):
+    return scoring.weekly_leaderboard(db, season, week, sport_config(sport).code)
 
 
 @app.get("/api/v1/leaderboards/season")
-def season_board(season: int, db: Session = Depends(get_db)):
-    return scoring.season_leaderboard(db, season)
+def season_board(season: int, sport: Sport = "nfl", db: Session = Depends(get_db)):
+    return scoring.season_leaderboard(db, season, sport_config(sport).code)
 
 
 @app.get("/api/v1/leaderboards/weekly/{season}/{week}/lineups/{user_id}")
@@ -442,10 +485,11 @@ def leaderboard_player_lineup(
     season: int,
     week: int,
     user_id: str,
+    sport: Sport = "nfl",
     viewer=Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    return scoring.leaderboard_lineup(db, season, week, user_id)
+    return scoring.leaderboard_lineup(db, season, week, user_id, sport_config(sport).code)
 
 
 @app.get("/api/v1/admin/health")
@@ -477,10 +521,12 @@ def admin_sync(
     operation: Literal["projections", "results"],
     season: int,
     week: int,
+    sport: Sport = "nfl",
     user=Depends(admin_user),
     db: Session = Depends(get_db),
 ):
-    return run_sync(db, ESPNProvider(), operation, season, week)
+    provider = ESPNNBAProvider() if sport_config(sport).code == "NBA" else ESPNProvider()
+    return run_sync(db, provider, operation, season, week)
 
 
 @app.post("/api/v1/admin/import")
@@ -507,13 +553,15 @@ def admin_week(
     season: int,
     week: int,
     operation: Literal["recompute", "finalize", "unfinalize"],
+    sport: Sport = "nfl",
     user=Depends(admin_user),
     db: Session = Depends(get_db),
 ):
+    code = sport_config(sport).code
     if operation == "recompute":
-        scoring.recompute(db, season, week)
+        scoring.recompute(db, season, week, code)
     else:
-        scoring.finalize(db, season, week, operation == "finalize")
+        scoring.finalize(db, season, week, operation == "finalize", code)
     db.commit()
     return {"status": "ok"}
 

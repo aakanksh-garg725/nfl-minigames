@@ -1,7 +1,9 @@
 "use client";
 import Link from "next/link";
 import { ArrowRight, Check, LockKeyhole, Plus } from "lucide-react";
-import { SLOTS, type LineupSlot } from "@/lib/types";
+import type { LineupSlot } from "@/lib/types";
+import { slotLabel } from "@/lib/sport";
+import { useSport } from "./providers";
 import { points } from "@/lib/api";
 import { PlayerMatchup, TeamLogo } from "./ui";
 
@@ -12,9 +14,10 @@ export function SlotProgress({
   slots: LineupSlot[];
   current?: string | null;
 }) {
+  const { config } = useSport();
   return (
     <div className="slot-progress" aria-label="Lineup progress">
-      {SLOTS.map((slot, i) => {
+      {config.slots.map((slot, i) => {
         const filled = slots.some((s) => s.slot === slot && s.player);
         return (
           <div
@@ -24,7 +27,7 @@ export function SlotProgress({
             <span className="progress-circle">
               {filled ? <Check size={13} /> : i + 1}
             </span>
-            <span>{slot}</span>
+            <span>{slotLabel(config, slot)}</span>
             {i < 5 && <span className="progress-line" />}
           </div>
         );
@@ -45,9 +48,10 @@ export function LineupCards({
   scored?: boolean;
   readOnly?: boolean;
 }) {
+  const { config } = useSport();
   return (
     <div className="lineup-cards">
-      {SLOTS.map((name, index) => {
+      {config.slots.map((name, index) => {
         const slot = slots.find((s) => s.slot === name);
         const player = slot?.player;
         return (
@@ -56,7 +60,7 @@ export function LineupCards({
             className={`roster-card ${player ? "filled" : name === current ? "next" : ""}`}
           >
             <div className="roster-card-top">
-              <span className="position-tag">{name}</span>
+              <span className="position-tag">{slotLabel(config, name)}</span>
               <span className="small-caps">
                 {player ? (
                   <>
@@ -81,7 +85,9 @@ export function LineupCards({
                 </div>
                 <div className="roster-points">
                   <div>
-                    <small>{scored ? "ACTUAL PPR" : "PROJECTED PPR"}</small>
+                    <small>
+                      {scored ? "ACTUAL" : "PROJECTED"} {config.unit}
+                    </small>
                     <strong>
                       {points(scored ? slot.actual_ppr : player.projection)}
                       <span>PTS</span>

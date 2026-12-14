@@ -8,7 +8,6 @@ from sqlalchemy import or_, select
 from app.core.time import EASTERN, aware, utcnow
 from app.models import (
     LineupSlot,
-    NFLWeek,
     PlayerResult,
     Profile,
     Rivalry,
@@ -17,11 +16,18 @@ from app.models import (
 )
 from app.services.game import begin_write, current_week
 from app.services.rules import RuleError
-from app.services.scoring import lineup, lineup_points
+from app.services.scoring import find_week, lineup, lineup_points
+from app.services.sports import NFL, nba_last_week
+from app.services.sports import sport as sport_config
 
 
-def matchup_start_week(db, now):
-    current = current_week(db, now)
+def last_week(config, season):
+    return NFL.max_week if config is NFL else nba_last_week(season)
+
+
+def matchup_start_week(db, now, sport="NFL"):
+    config = sport_config(sport)
+    current = current_week(db, now, config.code)
     # Accept until Sunday's 1 PM Eastern lock, including the current week.
     # Local calendar arithmetic keeps the deadline correct across DST changes.
     closing = aware(current.closes_at).astimezone(EASTERN)
@@ -29,7 +35,7 @@ def matchup_start_week(db, now):
     while closing <= now.astimezone(EASTERN):
         closing += timedelta(days=7)
         number += 1
-    if number > 18:
+    if number > last_week(config, current.season):
         raise RuleError(
             "No unlocked weeks remain in this regular season. Invite again next season.", 409
         )
@@ -43,11 +49,12 @@ def require_profile(db, user):
     return profile
 
 
-def invite(db, user, username, now=None):
+def invite(db, user, username, now=None, sport="NFL"):
     now = now or utcnow()
+    code = sport_config(sport).code
     begin_write(db)
     require_profile(db, user)
-    season, _ = matchup_start_week(db, now)
+    season, _ = matchup_start_week(db, now, code)
     opponent = db.scalar(select(Profile).where(Profile.username == username.lower()))
     if not opponent:
         raise RuleError("No user has that username. Check the spelling and try again.", 404)
@@ -57,7 +64,12 @@ def invite(db, user, username, now=None):
     low, high = sorted([user, opponent.user_id])
     rivalry = db.scalar(
         select(Rivalry)
-        .where(Rivalry.season == season, Rivalry.user_low == low, Rivalry.user_high == high)
+        .where(
+            Rivalry.sport == code,
+            Rivalry.season == season,
+            Rivalry.user_low == low,
+            Rivalry.user_high == high,
+        )
         .with_for_update()
     )
     if rivalry and rivalry.status in {"PENDING", "ACCEPTED"}:
@@ -65,7 +77,7 @@ def invite(db, user, username, now=None):
             "An invitation or active rivalry with that user already exists this season.", 409
         )
     if not rivalry:
-        rivalry = Rivalry(season=season, user_low=low, user_high=high)
+        rivalry = Rivalry(sport=code, season=season, user_low=low, user_high=high)
         db.add(rivalry)
     rivalry.invited_by = user
     rivalry.status = "PENDING"
@@ -99,14 +111,16 @@ def respond(db, user, rivalry_id, decision, now=None):
             raise RuleError("Only the invited user can accept or decline.", 403)
         if decision == "ACCEPT":
             require_profile(db, user)
-            season, start_week = matchup_start_week(db, now)
+            config = sport_config(rivalry.sport or "NFL")
+            season, start_week = matchup_start_week(db, now, config.code)
             if season != rivalry.season:
                 raise RuleError("This invitation is for a previous season. Request a new one.", 409)
             rivalry.status = "ACCEPTED"
             rivalry.start_week = start_week
             rivalry.accepted_at = now
             db.add_all(
-                RivalryMatchup(rivalry_id=rivalry.id, week=week) for week in range(start_week, 19)
+                RivalryMatchup(rivalry_id=rivalry.id, week=week)
+                for week in range(start_week, last_week(config, season) + 1)
             )
         elif decision == "DECLINE":
             rivalry.status = "DECLINED"
@@ -116,9 +130,10 @@ def respond(db, user, rivalry_id, decision, now=None):
     return rivalry
 
 
-def sync_matchups(db, season, week):
+def sync_matchups(db, season, week, sport="NFL"):
     """Idempotent recalculation, including partial lineups and stat corrections."""
-    nfl_week = db.scalar(select(NFLWeek).where(NFLWeek.season == season, NFLWeek.week == week))
+    config = sport_config(sport)
+    nfl_week = find_week(db, season, week, config.code)
     if not nfl_week:
         return
     results = {
@@ -132,7 +147,7 @@ def sync_matchups(db, season, week):
             select(WeeklyEntry).where(
                 WeeklyEntry.season == season,
                 WeeklyEntry.week == week,
-                WeeklyEntry.game_type == "DEAL",
+                WeeklyEntry.game_type == config.game_type,
             )
         )
     )
@@ -152,7 +167,12 @@ def sync_matchups(db, season, week):
     rows = db.execute(
         select(RivalryMatchup, Rivalry)
         .join(Rivalry)
-        .where(Rivalry.season == season, Rivalry.status == "ACCEPTED", RivalryMatchup.week == week)
+        .where(
+            Rivalry.sport == config.code,
+            Rivalry.season == season,
+            Rivalry.status == "ACCEPTED",
+            RivalryMatchup.week == week,
+        )
         .with_for_update()
     ).all()
     for match, rivalry in rows:
@@ -215,6 +235,8 @@ def public_rivalry(db, rivalry, user):
         )
     return {
         "id": rivalry.id,
+        "sport": rivalry.sport or "NFL",
+        "end_week": last_week(sport_config(rivalry.sport or "NFL"), rivalry.season),
         "season": rivalry.season,
         "status": rivalry.status,
         "direction": "SENT" if user == rivalry.invited_by else "RECEIVED",
@@ -232,12 +254,14 @@ def public_rivalry(db, rivalry, user):
     }
 
 
-def list_rivalries(db, user, season):
+def list_rivalries(db, user, season, sport="NFL"):
     rows = list(
         db.scalars(
             select(Rivalry)
             .where(
-                Rivalry.season == season, or_(Rivalry.user_low == user, Rivalry.user_high == user)
+                Rivalry.sport == sport_config(sport).code,
+                Rivalry.season == season,
+                or_(Rivalry.user_low == user, Rivalry.user_high == user),
             )
             .order_by(Rivalry.created_at.desc())
         )
@@ -279,7 +303,7 @@ def matchup_detail(db, user, rivalry_id, week):
                 WeeklyEntry.user_id == user_id,
                 WeeklyEntry.season == rivalry.season,
                 WeeklyEntry.week == week,
-                WeeklyEntry.game_type == "DEAL",
+                WeeklyEntry.game_type == sport_config(rivalry.sport or "NFL").game_type,
             )
         )
         data = lineup(db, entry)
@@ -297,6 +321,7 @@ def matchup_detail(db, user, rivalry_id, week):
 
     return {
         "rivalry_id": rivalry.id,
+        "sport": rivalry.sport or "NFL",
         "season": rivalry.season,
         "week": week,
         "status": match.status,

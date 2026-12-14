@@ -1,4 +1,9 @@
 import { supabase } from "./supabase";
+import { currentSport } from "./sport";
+
+/** Adds the selected sport to every API path; the backend defaults to NFL. */
+const withSport = (path: string) =>
+  `${path}${path.includes("?") ? "&" : "?"}sport=${currentSport()}`;
 
 export class ApiError extends Error {
   constructor(
@@ -21,7 +26,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   let response: Response;
   try {
     response = await fetch(
-      `${process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000/api/v1"}${path}`,
+      `${process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000/api/v1"}${withSport(path)}`,
       { ...init, headers, cache: "no-store" },
     );
   } catch {

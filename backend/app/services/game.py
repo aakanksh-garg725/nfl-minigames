@@ -24,10 +24,8 @@ from app.services.rules import (
     ALGORITHM_VERSION,
     DEALER_ALGORITHM_VERSION,
     ROUND_QUOTAS,
-    SLOTS,
     Candidate,
     RuleError,
-    Slot,
     Status,
     assert_window,
     build_eligible_pool,
@@ -39,6 +37,8 @@ from app.services.rules import (
     next_round_state,
     validate_case_open,
 )
+from app.services.sports import NFL, SportConfig, for_game_type
+from app.services.sports import sport as sport_config
 
 log = logging.getLogger(__name__)
 
@@ -48,18 +48,59 @@ def begin_write(db: Session):
         db.execute(text("BEGIN IMMEDIATE"))
 
 
-def current_week(db: Session, now: datetime | None = None) -> NFLWeek:
+def current_week(db: Session, now: datetime | None = None, sport: str = "NFL") -> NFLWeek:
+    """The most recently opened week: the one users play (or last played)."""
     now = now or utcnow()
+    code = sport_config(sport).code
     week = db.scalar(
-        select(NFLWeek).where(NFLWeek.opens_at <= now).order_by(NFLWeek.opens_at.desc()).limit(1)
+        select(NFLWeek)
+        .where(NFLWeek.sport == code, NFLWeek.opens_at <= now)
+        .order_by(NFLWeek.opens_at.desc())
+        .limit(1)
     )
     if week is None:
-        week = db.scalar(select(NFLWeek).order_by(NFLWeek.opens_at).limit(1))
+        week = db.scalar(
+            select(NFLWeek).where(NFLWeek.sport == code).order_by(NFLWeek.opens_at).limit(1)
+        )
     if week is None:
         raise RuleError(
             "Weekly player data is temporarily unavailable. Please check back soon.", 503
         )
     return week
+
+
+def live_week(db: Session, now: datetime | None = None, sport: str = "NFL") -> NFLWeek:
+    """The week whose games are being scored. NBA's next week opens while this one plays."""
+    now = now or utcnow()
+    config = sport_config(sport)
+    current = current_week(db, now, config.code)
+    if config is NFL or aware(current.closes_at) <= now:
+        return current
+    locked = db.scalar(
+        select(NFLWeek)
+        .where(NFLWeek.sport == config.code, NFLWeek.closes_at <= now)
+        .order_by(NFLWeek.closes_at.desc())
+        .limit(1)
+    )
+    return locked or current
+
+
+def week_config(week: NFLWeek) -> SportConfig:
+    return sport_config(getattr(week, "sport", None) or "NFL")
+
+
+def entry_config(entry: WeeklyEntry) -> SportConfig:
+    return for_game_type(entry.game_type)
+
+
+def entry_week(db: Session, entry: WeeklyEntry) -> NFLWeek | None:
+    return db.scalar(
+        select(NFLWeek).where(
+            NFLWeek.sport == entry_config(entry).code,
+            NFLWeek.season == entry.season,
+            NFLWeek.week == entry.week,
+        )
+    )
 
 
 def get_entry(db: Session, user: str, week: NFLWeek):
@@ -68,22 +109,24 @@ def get_entry(db: Session, user: str, week: NFLWeek):
             WeeklyEntry.user_id == user,
             WeeklyEntry.season == week.season,
             WeeklyEntry.week == week.week,
-            WeeklyEntry.game_type == "DEAL",
+            WeeklyEntry.game_type == week_config(week).game_type,
         )
     )
 
 
 def entry_slots(db: Session, entry: WeeklyEntry):
+    order = entry_config(entry).slots
     slots = db.scalars(select(LineupSlot).where(LineupSlot.entry_id == entry.id)).all()
-    return sorted(slots, key=lambda s: SLOTS.index(Slot(s.slot)))
+    return sorted(slots, key=lambda s: order.index(s.slot) if s.slot in order else len(order))
 
 
 def next_slot(db: Session, entry: WeeklyEntry):
     return next((s.slot for s in entry_slots(db, entry) if not s.player_id), None)
 
 
-def start_entry(db: Session, user: str, now: datetime | None = None):
+def start_entry(db: Session, user: str, now: datetime | None = None, sport: str = "NFL"):
     now = now or utcnow()
+    config = sport_config(sport)
     begin_write(db)
     # Serializes initial entry creation across processes and duplicate requests.
     profile = db.scalar(select(Profile).where(Profile.user_id == user).with_for_update())
@@ -91,20 +134,22 @@ def start_entry(db: Session, user: str, now: datetime | None = None):
         raise RuleError(
             "Choose a username and favorite NFL team in your profile before playing.", 428
         )
-    week = current_week(db, now)
+    week = current_week(db, now, config.code)
     assert_window(now, aware(week.opens_at), aware(week.closes_at))
     entry = get_entry(db, user, week)
     if entry:
         return entry
-    entry = WeeklyEntry(user_id=user, season=week.season, week=week.week)
+    entry = WeeklyEntry(
+        user_id=user, season=week.season, week=week.week, game_type=config.game_type
+    )
     db.add(entry)
     db.flush()
-    db.add_all(LineupSlot(entry_id=entry.id, slot=s) for s in SLOTS)
+    db.add_all(LineupSlot(entry_id=entry.id, slot=s) for s in config.slots)
     db.flush()
     return entry
 
 
-def candidate_pool(db: Session, snapshot_id: str):
+def candidate_pool(db: Session, snapshot_id: str, multi_position: bool = False):
     rows = db.execute(
         select(Projection, Player, NFLGame)
         .join(
@@ -121,6 +166,7 @@ def candidate_pool(db: Session, snapshot_id: str):
             projection.position,
             aware(nfl_game.kickoff_at),
             p.active,
+            tuple(p.fantasy_positions or ()) if multi_position else (),
         )
         for projection, p, nfl_game in rows
     ]
@@ -134,10 +180,13 @@ def event(db: Session, game: DealGame, user: str, kind: str, payload: dict | Non
 def expire_if_needed(db: Session, game: DealGame, user: str, now: datetime) -> bool:
     if game.status in {Status.COMPLETE, Status.EXPIRED}:
         return game.status == Status.EXPIRED
+    minimum = game_config(db, game).min_projection
     # Preserve completed picks, but never award a legacy case/offer below the current minimum.
-    invalid_case = any(not is_playable_projection(c.projection) for c in game_cases(db, game))
+    invalid_case = any(
+        not is_playable_projection(c.projection, minimum) for c in game_cases(db, game)
+    )
     invalid_offer = any(
-        o.decision == "PENDING" and not is_playable_projection(o.offered_player_projection)
+        o.decision == "PENDING" and not is_playable_projection(o.offered_player_projection, minimum)
         for o in game_offers(db, game)
     )
     if invalid_case or invalid_offer:
@@ -166,9 +215,18 @@ def expire_if_needed(db: Session, game: DealGame, user: str, now: datetime) -> b
     return False
 
 
-def start_game(db: Session, user: str, slot: Slot, now: datetime | None = None):
+def game_config(db: Session, game: DealGame) -> SportConfig:
+    entry = db.get(WeeklyEntry, game.entry_id)
+    return entry_config(entry) if entry else NFL
+
+
+def start_game(db: Session, user: str, slot: str, now: datetime | None = None, sport="NFL"):
     now = now or utcnow()
-    entry = start_entry(db, user, now)
+    config = sport_config(sport)
+    slot = str(slot)
+    if slot not in config.slots:
+        raise RuleError("That lineup slot does not exist for this sport.", 422)
+    entry = start_entry(db, user, now, config.code)
     entry = db.scalar(select(WeeklyEntry).where(WeeklyEntry.id == entry.id).with_for_update())
     if next_slot(db, entry) != slot:
         raise RuleError("Complete the lineup slots in order. Completed slots cannot be replayed.")
@@ -184,7 +242,7 @@ def start_game(db: Session, user: str, slot: Slot, now: datetime | None = None):
     for game in existing:
         if not expire_if_needed(db, game, user, now):
             return game
-    week = current_week(db, now)
+    week = current_week(db, now, config.code)
     snapshot = (
         db.get(ProjectionSnapshot, week.projection_snapshot_id)
         if week.projection_snapshot_id
@@ -193,8 +251,15 @@ def start_game(db: Session, user: str, slot: Slot, now: datetime | None = None):
     if not snapshot or snapshot.status != "SUCCESS":
         raise RuleError("Weekly player data is temporarily unavailable.", 503)
     rostered = {s.player_id for s in entry_slots(db, entry) if s.player_id}
-    pool = build_eligible_pool(candidate_pool(db, snapshot.id), slot, rostered, now)
-    board, seed, seed_hash = create_board(pool)
+    pool = build_eligible_pool(
+        candidate_pool(db, snapshot.id, config is not NFL),
+        slot,
+        rostered,
+        now,
+        allowed=config.slot_positions[slot],
+        minimum=config.min_projection,
+    )
+    board, seed, seed_hash = create_board(pool, minimum=config.min_projection)
     game = DealGame(
         entry_id=entry.id,
         slot=slot,
@@ -289,11 +354,16 @@ def make_offer(db: Session, game: DealGame, user: str, cases):
         },
     )
     # Eligibility was frozen at creation; expiry covers the entire candidate pool.
+    config = game_config(db, game)
     pool = [
-        p for p in candidate_pool(db, game.projection_snapshot_id) if p.id in game.candidate_ids
+        p
+        for p in candidate_pool(db, game.projection_snapshot_id, config is not NFL)
+        if p.id in game.candidate_ids
     ]
     prior = {o.offered_player_id for o in game_offers(db, game)}
-    player = find_closest_offer_player(pool, calculation.target_projection, prior)
+    player = find_closest_offer_player(
+        pool, calculation.target_projection, prior, config.min_projection
+    )
     db.add(
         DealOffer(
             deal_game_id=game.id,
@@ -345,9 +415,7 @@ def act(db: Session, user: str, game_id: str, action: str, value, version: int, 
             410,
         )
     entry = db.get(WeeklyEntry, game.entry_id)
-    week = db.scalar(
-        select(NFLWeek).where(NFLWeek.season == entry.season, NFLWeek.week == entry.week)
-    )
+    week = entry_week(db, entry)
     assert_window(now, aware(week.opens_at), aware(week.closes_at))
     if game.version != version:
         raise RuleError("The game changed in another request. Refresh and try again.")
@@ -430,6 +498,16 @@ def act(db: Session, user: str, game_id: str, action: str, value, version: int, 
 def player_matchup(projection: Projection | None, nfl_game: NFLGame | None):
     if not projection:
         return {"opponent": None, "is_home": None}
+    games = (projection.raw_payload or {}).get("games")
+    if isinstance(games, list):
+        # NBA: a weekly projection covers every game the team plays that week.
+        return {
+            "team": projection.team,
+            "opponent": None,
+            "is_home": None,
+            "games": len(games),
+            "schedule": [f"{'vs' if g.get('home') else '@'} {g.get('opponent')}" for g in games],
+        }
     is_home = None
     if nfl_game and projection.team in {nfl_game.home_team, nfl_game.away_team}:
         is_home = projection.team == nfl_game.home_team

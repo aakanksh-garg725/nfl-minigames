@@ -13,14 +13,30 @@ from app.models import (
     Projection,
     WeeklyEntry,
 )
-from app.services.game import current_week, entry_slots, player_matchup, public_player
+from app.services.game import (
+    current_week,
+    entry_slots,
+    live_week,
+    player_matchup,
+    public_player,
+)
 from app.services.rules import RuleError
+from app.services.sports import sport as sport_config
 
 
-def eligible_entries(db, season, week=None):
+def find_week(db, season, week, sport="NFL", lock=False):
+    query = select(NFLWeek).where(
+        NFLWeek.sport == sport_config(sport).code,
+        NFLWeek.season == season,
+        NFLWeek.week == week,
+    )
+    return db.scalar(query.with_for_update() if lock else query)
+
+
+def eligible_entries(db, season, week=None, sport="NFL"):
     query = select(WeeklyEntry).where(
         WeeklyEntry.season == season,
-        WeeklyEntry.game_type == "DEAL",
+        WeeklyEntry.game_type == sport_config(sport).game_type,
         WeeklyEntry.status.in_(["COMPLETE", "FINAL"]),
     )
     if week is not None:
@@ -28,9 +44,7 @@ def eligible_entries(db, season, week=None):
     entries = db.scalars(query).all()
     valid = []
     for entry in entries:
-        nfl_week = db.scalar(
-            select(NFLWeek).where(NFLWeek.season == season, NFLWeek.week == entry.week)
-        )
+        nfl_week = find_week(db, season, entry.week, sport)
         if (
             nfl_week
             and entry.completed_at
@@ -65,7 +79,7 @@ def lineup_points(db, entry, results=None):
     )
 
 
-def recompute(db, season, week):
+def recompute(db, season, week, sport="NFL"):
     results = {
         r.player_id: r.actual_ppr
         for r in db.scalars(
@@ -75,7 +89,7 @@ def recompute(db, season, week):
             )
         )
     }
-    entries = eligible_entries(db, season, week)
+    entries = eligible_entries(db, season, week, sport)
     for entry in entries:
         entry.actual_score = sum(
             (results.get(s.player_id, Decimal(0)) for s in entry_slots(db, entry)), Decimal(0)
@@ -91,19 +105,20 @@ def recompute(db, season, week):
 
     from app.services.rivalries import sync_matchups
 
-    sync_matchups(db, season, week)
+    sync_matchups(db, season, week, sport)
 
 
-def finalize(db, season, week, final=True):
-    nfl_week = db.scalar(
-        select(NFLWeek).where(NFLWeek.season == season, NFLWeek.week == week).with_for_update()
-    )
+def finalize(db, season, week, final=True, sport="NFL"):
+    code = sport_config(sport).code
+    nfl_week = find_week(db, season, week, code, lock=True)
     if not nfl_week:
         raise RuleError("Week not found.", 404)
-    games = db.scalars(select(NFLGame).where(NFLGame.season == season, NFLGame.week == week)).all()
-    if final and (not games or any(g.status != "FINAL" for g in games)):
-        raise RuleError("All NFL games must be final before the week can be finalized.")
-    entries = eligible_entries(db, season, week)
+    games = db.scalars(
+        select(NFLGame).where(NFLGame.sport == code, NFLGame.season == season, NFLGame.week == week)
+    ).all()
+    if final and (not games or any(g.status not in {"FINAL", "POSTPONED"} for g in games)):
+        raise RuleError(f"All {code} games must be final before the week can be finalized.")
+    entries = eligible_entries(db, season, week, code)
     if final:
         results = {
             r.player_id: r
@@ -127,16 +142,16 @@ def finalize(db, season, week, final=True):
     for entry in entries:
         entry.status = "FINAL" if final else "COMPLETE"
         entry.final_rank = None
-    recompute(db, season, week)
+    recompute(db, season, week, code)
 
 
-def weekly_leaderboard(db, season, week):
-    nfl_week = db.scalar(select(NFLWeek).where(NFLWeek.season == season, NFLWeek.week == week))
+def weekly_leaderboard(db, season, week, sport="NFL"):
+    nfl_week = find_week(db, season, week, sport)
     entries = db.scalars(
         select(WeeklyEntry).where(
             WeeklyEntry.season == season,
             WeeklyEntry.week == week,
-            WeeklyEntry.game_type == "DEAL",
+            WeeklyEntry.game_type == sport_config(sport).game_type,
         )
     ).all()
     week_entries = {entry.user_id: entry for entry in entries}
@@ -191,11 +206,12 @@ def weekly_leaderboard(db, season, week):
     }
 
 
-def season_leaderboard(db, season):
+def season_leaderboard(db, season, sport="NFL"):
+    config = sport_config(sport)
     entries = db.scalars(
         select(WeeklyEntry).where(
             WeeklyEntry.season == season,
-            WeeklyEntry.game_type == "DEAL",
+            WeeklyEntry.game_type == config.game_type,
         )
     ).all()
     results = {
@@ -237,20 +253,27 @@ def season_leaderboard(db, season):
             }
         )
         previous = data["total"]
-    weeks = db.scalars(select(NFLWeek).where(NFLWeek.season == season)).all()
+    weeks = db.scalars(
+        select(NFLWeek).where(NFLWeek.sport == config.code, NFLWeek.season == season)
+    ).all()
     status = "LIVE" if any(week.scoring_status in {"OPEN", "LIVE"} for week in weeks) else "FINAL"
     return {"season": season, "status": status, "rows": rows}
 
 
-def leaderboard_lineup(db, season, week, user_id):
-    current = current_week(db)
-    if (season, week) != (current.season, current.week):
+def leaderboard_lineup(db, season, week, user_id, sport="NFL"):
+    config = sport_config(sport)
+    viewable = {
+        (w.season, w.week): w
+        for w in (current_week(db, sport=config.code), live_week(db, sport=config.code))
+    }
+    current = viewable.get((season, week))
+    if not current:
         raise RuleError("Only current-week leaderboard lineups can be viewed.", 404)
     entry = db.scalar(
         select(WeeklyEntry).where(
             WeeklyEntry.season == season,
             WeeklyEntry.week == week,
-            WeeklyEntry.game_type == "DEAL",
+            WeeklyEntry.game_type == config.game_type,
             WeeklyEntry.user_id == user_id,
         )
     )

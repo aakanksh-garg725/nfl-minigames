@@ -37,8 +37,9 @@ class Profile(Base):
 
 class NFLWeek(Base):
     __tablename__ = "nfl_weeks"
-    __table_args__ = (UniqueConstraint("season", "week"),)
+    __table_args__ = (UniqueConstraint("sport", "season", "week"),)
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    sport: Mapped[str] = mapped_column(String(8), default="NFL", server_default="NFL")
     season: Mapped[int] = mapped_column(Integer)
     week: Mapped[int] = mapped_column(Integer)
     opens_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -51,6 +52,7 @@ class NFLGame(Base):
     __tablename__ = "nfl_games"
     __table_args__ = (UniqueConstraint("provider", "provider_game_id"),)
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    sport: Mapped[str] = mapped_column(String(8), default="NFL", server_default="NFL")
     provider: Mapped[str] = mapped_column(String(24))
     provider_game_id: Mapped[str] = mapped_column(String(40))
     season: Mapped[int] = mapped_column(Integer, index=True)
@@ -243,11 +245,12 @@ class RateBucket(Base):
 class Rivalry(Base):
     __tablename__ = "rivalries"
     __table_args__ = (
-        UniqueConstraint("season", "user_low", "user_high"),
+        UniqueConstraint("sport", "season", "user_low", "user_high"),
         CheckConstraint("user_low < user_high"),
         CheckConstraint("status IN ('PENDING','ACCEPTED','DECLINED','CANCELED')"),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    sport: Mapped[str] = mapped_column(String(8), default="NFL", server_default="NFL")
     season: Mapped[int] = mapped_column(Integer, index=True)
     user_low: Mapped[str] = mapped_column(ForeignKey("profiles.user_id"), index=True)
     user_high: Mapped[str] = mapped_column(ForeignKey("profiles.user_id"), index=True)
@@ -262,7 +265,7 @@ class RivalryMatchup(Base):
     __tablename__ = "rivalry_matchups"
     __table_args__ = (
         UniqueConstraint("rivalry_id", "week"),
-        CheckConstraint("week BETWEEN 1 AND 18"),
+        CheckConstraint("week BETWEEN 1 AND 60"),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     rivalry_id: Mapped[str] = mapped_column(ForeignKey("rivalries.id"), index=True)

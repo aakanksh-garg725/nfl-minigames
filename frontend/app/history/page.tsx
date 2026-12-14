@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight } from "lucide-react";
 import { api, points } from "@/lib/api";
 import type { Lineup } from "@/lib/types";
+import { useSport } from "@/components/providers";
 import {
   Empty,
   ErrorNotice,
@@ -14,6 +15,7 @@ import {
 } from "@/components/ui";
 
 function History() {
+  const { config } = useSport();
   const query = useQuery({
     queryKey: ["history"],
     queryFn: () => api<Lineup[]>("/history"),
@@ -47,7 +49,7 @@ function History() {
                 >
                   <div className="history-card-top">
                     <span className="eyebrow">
-                      {entry.season} REGULAR SEASON
+                      {config.label} · {entry.season} SEASON
                     </span>
                     <ArrowUpRight size={19} />
                   </div>
@@ -66,7 +68,7 @@ function History() {
                   <div className="history-score">
                     <strong>
                       {points(entry.score)}
-                      <small>PPR POINTS</small>
+                      <small>{config.unit} POINTS</small>
                     </strong>
                     <span>
                       {entry.final_rank

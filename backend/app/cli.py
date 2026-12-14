@@ -8,6 +8,7 @@ from app.core.db import Base, SessionLocal, engine
 from app.models import DealEvent, DealGame, NFLWeek, ProviderRun
 from app.providers.csv_provider import CSVProvider
 from app.providers.espn import ESPNProvider
+from app.providers.espn_nba import ESPNNBAProvider
 from app.services.ingestion import run_sync
 from app.services.scoring import finalize, recompute
 
@@ -61,6 +62,7 @@ def main():
     parser.add_argument("--operation", choices=["projections", "results"], default="projections")
     parser.add_argument("--file", type=Path)
     parser.add_argument("--game")
+    parser.add_argument("--sport", choices=["NFL", "NBA"], default="NFL", type=str.upper)
     args = parser.parse_args()
     if args.command == "migrate":
         migrate()
@@ -74,23 +76,23 @@ def main():
             if args.command == "import" and args.file is None:
                 parser.error("--file is required for CSV import")
             provider = (
-                ESPNProvider()
+                (ESPNNBAProvider() if args.sport == "NBA" else ESPNProvider())
                 if args.command == "sync"
                 else CSVProvider(args.file.read_text(encoding="utf-8-sig"), args.season, args.week)
             )
             print(run_sync(db, provider, args.operation, args.season, args.week))
         elif args.command in {"recompute", "finalize", "unfinalize"}:
             if args.command == "recompute":
-                recompute(db, args.season, args.week)
+                recompute(db, args.season, args.week, args.sport)
             else:
-                finalize(db, args.season, args.week, args.command == "finalize")
+                finalize(db, args.season, args.week, args.command == "finalize", args.sport)
             db.commit()
             print("Week updated.")
         elif args.command == "health":
             print(
                 "Weeks:",
                 [
-                    (w.season, w.week, w.scoring_status, w.projection_snapshot_id)
+                    (w.sport, w.season, w.week, w.scoring_status, w.projection_snapshot_id)
                     for w in db.scalars(select(NFLWeek))
                 ],
             )

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, post, points } from "@/lib/api";
-import { useWeek } from "@/components/providers";
+import { useSport, useWeek } from "@/components/providers";
 import {
   ErrorNotice,
   Loading,
@@ -19,6 +19,7 @@ type Rivalry = {
   status: string;
   direction: string;
   start_week: number | null;
+  end_week?: number;
   opponent: { username: string; favorite_team: string | null };
   record: Record;
   opponent_record: Record;
@@ -45,6 +46,7 @@ const recordText = (record: Record) =>
 
 function HeadToHead() {
   const { data: week } = useWeek();
+  const { config, sport } = useSport();
   const [season, setSeason] = useState<number | null>(null);
   const [username, setUsername] = useState("");
   const selectedSeason = season ?? week?.season;
@@ -75,7 +77,11 @@ function HeadToHead() {
     <>
       <PageTitle
         eyebrow="SEASON-LONG RIVALRIES"
-        title="Your Sunday. Head to head."
+        title={
+          sport === "nba"
+            ? "Your week. Head to head."
+            : "Your Sunday. Head to head."
+        }
       >
         Invite by username. One weekly lineup, as many opponents as you like.
       </PageTitle>
@@ -103,9 +109,9 @@ function HeadToHead() {
         <h2>Invite an opponent</h2>
         <p>
           They must accept before the rivalry begins. Matchups start with the
-          current week if accepted before Sunday’s 1 PM Eastern lineup lock;
-          otherwise they start the following week. Rivalries run through Week
-          18.
+          current week if accepted before {config.lockRule}; otherwise they
+          start the following week. Rivalries run through Week {config.maxWeek}
+          {sport === "nba" ? " (the end of the NBA Finals)" : ""}.
         </p>
         <form
           onSubmit={(e) => {
@@ -168,10 +174,10 @@ function HeadToHead() {
               </div>
             </section>
             <p className="profile-description">
-              Highest actual full-PPR score wins. Empty slots score zero; equal
-              scores are ties. Records and season totals update when weekly
-              results are finalized. Live scores are provisional and may change
-              after stat corrections.
+              Highest actual {config.scoring} score wins. Empty slots score
+              zero; equal scores are ties. Records and season totals update when
+              weekly results are finalized. Live scores are provisional and may
+              change after stat corrections.
             </p>
             {!visibleRivalries.length && (
               <div className="info-notice">
@@ -186,6 +192,7 @@ function HeadToHead() {
                     <div className="rivalry-opponent">
                       <TeamLogo
                         team={rivalry.opponent.favorite_team || "NFL"}
+                        sport="nfl"
                         size={40}
                       />
                       <h2>@{rivalry.opponent.username}</h2>
@@ -225,7 +232,9 @@ function HeadToHead() {
                   {rivalry.status === "ACCEPTED" && (
                     <>
                       <p>
-                        Weeks {rivalry.start_week}–18 · {rivalry.season} season
+                        Weeks {rivalry.start_week}–
+                        {rivalry.end_week ?? config.maxWeek} · {rivalry.season}{" "}
+                        season
                       </p>
                       <div className="rivalry-scoreboard">
                         <div>

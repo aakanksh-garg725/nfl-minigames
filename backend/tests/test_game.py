@@ -260,9 +260,9 @@ def test_new_games_filter_below_three_points_for_cases_and_offers(db, user):
     assert not excluded.intersection(g.candidate_ids)
     cases = game.game_cases(db, g)
     assert len(cases) == 12
-    assert Counter(c.tier_number for c in cases) == {
-        tier: 2 if tier in {2, 4} else 1 for tier in range(1, 11)
-    }
+    counts = Counter(c.tier_number for c in cases)
+    assert all(counts[t] == 1 for t in range(5, 11))
+    assert counts[1] + counts[2] == 3 and counts[3] + counts[4] == 3
     assert len({c.player_id for c in cases}) == 12
     assert all(c.projection >= Decimal("3.0") for c in cases)
     advance(db, user, g, "select", 1)

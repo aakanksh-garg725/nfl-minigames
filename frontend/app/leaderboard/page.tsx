@@ -5,21 +5,25 @@ import { useQuery } from "@tanstack/react-query";
 import { Trophy } from "lucide-react";
 import { api, points } from "@/lib/api";
 import type { Leaderboard } from "@/lib/types";
-import { useAuth, useWeek } from "@/components/providers";
+import { useAuth, useSport, useWeek } from "@/components/providers";
 import { Empty, ErrorNotice, Loading, PageTitle } from "@/components/ui";
 
 export default function LeaderboardPage() {
   const current = useWeek();
   const auth = useAuth();
+  const { config } = useSport();
+  // NBA: the week being scored stays on the board while next week is open.
+  const live = current.data?.live_week ?? current.data;
   const [tab, setTab] = useState("weekly");
   const [season, setSeason] = useState<number | null>(null);
   const [week, setWeek] = useState<number | null>(null);
-  const year = season ?? current.data?.season;
-  const selectedWeek = week ?? current.data?.week;
+  const year = season ?? live?.season;
+  const selectedWeek = week ?? live?.week;
   const canViewLineups =
     tab === "weekly" &&
-    year === current.data?.season &&
-    selectedWeek === current.data?.week;
+    [current.data, live].some(
+      (w) => w && year === w.season && selectedWeek === w.week,
+    );
   const query = useQuery({
     queryKey: ["leaderboard", tab, year, selectedWeek],
     queryFn: () =>
@@ -81,7 +85,7 @@ export default function LeaderboardPage() {
                 value={selectedWeek || 1}
                 onChange={(e) => setWeek(Number(e.target.value))}
               >
-                {Array.from({ length: 18 }, (_, i) => (
+                {Array.from({ length: config.maxWeek }, (_, i) => (
                   <option key={i + 1} value={i + 1}>
                     {i + 1}
                   </option>
@@ -134,16 +138,18 @@ export default function LeaderboardPage() {
                     <th>RANK</th>
                     <th>PLAYER</th>
                     {tab === "weekly" && (
-                      <th className="align-right">PROJECTED PPR</th>
+                      <th className="align-right">PROJECTED {config.unit}</th>
                     )}
                     {tab === "season" && (
                       <>
                         <th>WEEKS</th>
-                        <th>AVG. PPR</th>
+                        <th>AVG. {config.unit}</th>
                       </>
                     )}
                     <th className="align-right">
-                      {tab === "weekly" ? "ACTUAL PPR" : "SEASON TOTAL PPR"}
+                      {tab === "weekly"
+                        ? `ACTUAL ${config.unit}`
+                        : `SEASON TOTAL ${config.unit}`}
                     </th>
                   </tr>
                 </thead>
@@ -216,8 +222,8 @@ export default function LeaderboardPage() {
               </span>
               <span>
                 {tab === "season"
-                  ? "Full PPR · Total points across rostered players"
-                  : "Full PPR · Ranked by actual points"}
+                  ? `${config.label} · ${config.scoring} · Total points across rostered players`
+                  : `${config.label} · ${config.scoring} · Ranked by actual points`}
               </span>
             </div>
           </div>

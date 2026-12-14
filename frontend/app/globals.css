@@ -3828,3 +3828,46 @@ form input::placeholder {
     scroll-behavior: auto !important;
   }
 }
+
+/* NFL / NBA switcher */
+.sport-root {
+  display: contents;
+}
+.sport-toggle {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.sidebar .sport-toggle {
+  margin: 0 0 18px;
+  align-self: flex-start;
+}
+.sport-toggle button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  opacity: 0.7;
+  font: inherit;
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  padding: 5px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.sport-toggle button.active {
+  opacity: 1;
+  background: var(--gold, #d4a648);
+  color: #111;
+}
+.topbar-sport-toggle {
+  display: none;
+}
+@media (max-width: 800px) {
+  .topbar-sport-toggle {
+    display: inline-flex;
+  }
+}

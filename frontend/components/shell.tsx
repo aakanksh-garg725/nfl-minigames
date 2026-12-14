@@ -15,7 +15,7 @@ import {
   UserRound,
   Swords,
 } from "lucide-react";
-import { useAuth, useWeek } from "./providers";
+import { useAuth, useSport, useWeek } from "./providers";
 import { practice } from "@/lib/supabase";
 
 const nav = [
@@ -32,6 +32,22 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const auth = useAuth();
   const { data: week } = useWeek();
+  const { sport, config, setSport } = useSport();
+  const toggle = (
+    <div className="sport-toggle" role="group" aria-label="Choose a sport">
+      {(["nfl", "nba"] as const).map((key) => (
+        <button
+          key={key}
+          type="button"
+          aria-pressed={sport === key}
+          className={sport === key ? "active" : ""}
+          onClick={() => setSport(key)}
+        >
+          {key.toUpperCase()}
+        </button>
+      ))}
+    </div>
+  );
   const showGuestActions = !auth.loading && !auth.signedIn && !practice;
   return (
     <div className="app-shell">
@@ -48,6 +64,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             </span>
           </span>
         </Link>
+        {toggle}
         <div className="sidebar-label">YOUR GAME DAY</div>
         <nav className="main-nav" aria-label="Main navigation">
           {nav.map(({ href, name, icon: Icon }) => (
@@ -98,11 +115,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
       <div className="app-main">
         <header className={`topbar${showGuestActions ? " topbar-guest" : ""}`}>
           <div className="topbar-title">
-            <span className="football-dot">◆</span> FANTASY FOOTBALL{" "}
+            <span className="football-dot">◆</span> {config.topbar}{" "}
             <span className="divider">/</span>{" "}
             <span className="muted">DEAL OR NO DEAL</span>
           </div>
           <div className="topbar-right">
+            <span className="topbar-sport-toggle">{toggle}</span>
             <span className="season-label">
               {week ? `${week.season} SEASON` : "THE WEEKLY FANTASY GAME"}
             </span>
@@ -145,7 +163,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <span>© {new Date().getFullYear()} Sunday Vault</span>
           <span>
             Made for the love of the game. <span className="footer-dot">•</span>{" "}
-            Not affiliated with the NFL or ESPN.
+            Not affiliated with the NFL, the NBA or ESPN.
           </span>
         </footer>
       </div>

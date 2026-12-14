@@ -46,12 +46,31 @@ def test_tiers_cover_entire_pool(count):
     assert sizes == sorted(sizes, reverse=True)
     board, _, _ = create_board(pool, "fixed")
     assert len({p.player.id for p in board}) == 12
-    assert Counter(p.tier_number for p in board) == {
-        tier: 2 if tier in {2, 4} else 1 for tier in range(1, 11)
-    }
+    assert_bonus_tiers(board)
     assert {p.case_number for p in board} == set(range(1, 13))
     for item in board:
         assert item.player in tiers[item.tier_number - 1]
+
+
+def assert_bonus_tiers(board):
+    counts = Counter(p.tier_number for p in board)
+    assert sum(counts.values()) == 12
+    assert all(counts[t] >= 1 for t in range(1, 11))
+    assert all(counts[t] == 1 for t in range(5, 11))
+    assert counts[1] + counts[2] == 3
+    assert counts[3] + counts[4] == 3
+
+
+def test_bonus_tier_odds():
+    pool = [player(i, 142 - i) for i in range(140)]
+    first = Counter()
+    second = Counter()
+    for seed in range(3000):
+        counts = Counter(p.tier_number for p in create_board(pool, f"odds-{seed}")[0])
+        first[1 if counts[1] == 2 else 2] += 1
+        second[3 if counts[3] == 2 else 4] += 1
+    assert 0.30 < first[1] / 3000 < 0.37
+    assert 0.46 < second[3] / 3000 < 0.54
 
 
 @pytest.mark.parametrize("count", [0, 1, 9])
@@ -62,7 +81,7 @@ def test_insufficient_pool(count):
 
 @pytest.mark.parametrize("count", [10, 11, 12, 13])
 def test_bonus_tiers_must_have_two_unique_players(count):
-    with pytest.raises(RuleError, match="tiers 2 and 4"):
+    with pytest.raises(RuleError, match="each bonus tier"):
         create_board([player(i) for i in range(count)])
 
 
@@ -97,9 +116,7 @@ def test_all_tiers_contribute_with_unique_bonus_picks_across_seeds():
     for seed in range(25):
         board, _, _ = create_board(pool, str(seed))
         assert len({p.player.id for p in board}) == 12
-        assert Counter(p.tier_number for p in board) == {
-            tier: 2 if tier in {2, 4} else 1 for tier in range(1, 11)
-        }
+        assert_bonus_tiers(board)
         assert [p.board_rank for p in board] == list(range(1, 13))
         for item in board:
             assert item.player in tiers[item.tier_number - 1]

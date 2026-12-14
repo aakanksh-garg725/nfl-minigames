@@ -1,5 +1,5 @@
 export const SLOTS = ["RB1", "RB2", "WR1", "WR2", "TE", "FLEX"] as const;
-export type Slot = (typeof SLOTS)[number];
+export type Slot = string;
 export type Player = {
   id: string;
   name: string;
@@ -10,6 +10,9 @@ export type Player = {
   is_home?: boolean | null;
   board_rank?: number;
   eliminated?: boolean;
+  /** NBA: games the player's team plays this week. */
+  games?: number;
+  schedule?: string[];
 };
 export type Case = {
   case_number: number;
@@ -58,11 +61,16 @@ export type Entry = {
   final_rank: number | null;
 };
 export type Lineup = {
+  season?: number;
+  week?: number;
   entry: Entry | null;
   slots: LineupSlot[];
   rank?: number | null;
 };
 export type Week = Lineup & {
+  sport: "NFL" | "NBA";
+  slot_names: string[];
+  live_week: { season: number; week: number; status: string };
   season: number;
   week: number;
   opens_at: string;

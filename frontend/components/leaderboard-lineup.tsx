@@ -6,6 +6,7 @@ import { api, points } from "@/lib/api";
 import type { LineupSlot } from "@/lib/types";
 import { LineupCards } from "./lineup";
 import { ErrorNotice, Loading, PageTitle, RequireAuth, TeamLogo } from "./ui";
+import { useSport } from "./providers";
 
 type SharedLineup = {
   season: number;
@@ -20,6 +21,7 @@ type SharedLineup = {
 type Props = { season: string; week: string; userId: string };
 
 function PlayerLineup({ season, week, userId }: Props) {
+  const { config } = useSport();
   const query = useQuery({
     queryKey: ["leaderboard-lineup", season, week, userId],
     queryFn: () =>
@@ -44,7 +46,13 @@ function PlayerLineup({ season, week, userId }: Props) {
             <PageTitle
               eyebrow={`WEEK ${data.week} · ${data.season} SEASON`}
               title={`@${data.username}'s lineup`}
-              aside={<TeamLogo team={data.favorite_team || "NFL"} size={48} />}
+              aside={
+                <TeamLogo
+                  team={data.favorite_team || "NFL"}
+                  sport="nfl"
+                  size={48}
+                />
+              }
             >
               {data.display_name ? `${data.display_name} · ` : ""}Current-week
               roster picks from the leaderboard. Empty slots score zero.
@@ -54,11 +62,13 @@ function PlayerLineup({ season, week, userId }: Props) {
               aria-label="Player lineup summary"
             >
               <div>
-                <span className="eyebrow">TOTAL ACTUAL FULL-PPR POINTS</span>
+                <span className="eyebrow">
+                  TOTAL ACTUAL {config.scoring.toUpperCase()} POINTS
+                </span>
                 <strong>{points(data.score)}</strong>
               </div>
               <div>
-                <small>TOTAL PROJECTED PPR</small>
+                <small>TOTAL PROJECTED {config.unit}</small>
                 <strong aria-label="Total projected points">
                   {points(
                     data.slots.reduce(

@@ -5,8 +5,10 @@ import { api, points } from "@/lib/api";
 import type { Lineup } from "@/lib/types";
 import { ErrorNotice, Loading, PageTitle, RequireAuth } from "@/components/ui";
 import { LineupCards } from "@/components/lineup";
+import { useSport } from "@/components/providers";
 
 function Detail({ season, week }: { season: string; week: string }) {
+  const { config } = useSport();
   const query = useQuery({
     queryKey: ["history", season, week],
     queryFn: () => api<Lineup>(`/history/${season}/${week}`),
@@ -19,7 +21,7 @@ function Detail({ season, week }: { season: string; week: string }) {
         eyebrow={`${season} SEASON · YOUR HISTORY`}
         title={`Week ${week}, in the books.`}
       >
-        {points(query.data.entry?.score)} actual PPR points ·{" "}
+        {points(query.data.entry?.score)} actual {config.unit} points ·{" "}
         {query.data.entry?.status}
         {query.data.entry?.final_rank
           ? ` · Final rank #${query.data.entry.final_rank}`

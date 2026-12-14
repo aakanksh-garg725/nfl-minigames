@@ -18,7 +18,8 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { api, easternTime, points, post } from "@/lib/api";
 import type { DealGame, Player } from "@/lib/types";
-import { useWeek } from "./providers";
+import { useSport, useWeek } from "./providers";
+import { slotLabel } from "@/lib/sport";
 import { SlotProgress } from "./lineup";
 import { ErrorNotice, Loading, PlayerMatchup, TeamLogo } from "./ui";
 
@@ -46,6 +47,7 @@ function Countdown({ until }: { until: string }) {
 }
 
 function PlayerBoard({ players }: { players: Player[] }) {
+  const { config } = useSport();
   const remaining = players.filter((p) => !p.eliminated).length;
   return (
     <section className="player-board panel">
@@ -89,9 +91,14 @@ function PlayerBoard({ players }: { players: Player[] }) {
         ))}
       </div>
       <div className="board-note">
-        Projected full-PPR points
+        Projected {config.scoring} points
+        {config.key === "nba" ? " for the whole week" : ""}
         <br />
-        <span>Actual game-day points determine your score.</span>
+        <span>
+          {config.key === "nba"
+            ? "Actual points from every game this week determine your score."
+            : "Actual game-day points determine your score."}
+        </span>
       </div>
     </section>
   );
@@ -100,6 +107,8 @@ function PlayerBoard({ players }: { players: Player[] }) {
 export function GameView({ gameId }: { gameId: string }) {
   const queryClient = useQueryClient();
   const { data: week } = useWeek();
+  const { config } = useSport();
+  const slotName = (slot: string) => slotLabel(config, slot);
   const query = useQuery({
     queryKey: ["game", gameId],
     queryFn: () => api<DealGame>(`/deal-games/${gameId}`),
@@ -185,8 +194,8 @@ export function GameView({ gameId }: { gameId: string }) {
           <ArrowLeft size={15} /> My lineup
         </Link>
         <span>
-          WEEK {week?.week || "—"} <span className="muted">/</span> {g.slot}{" "}
-          GAME
+          WEEK {week?.week || "—"} <span className="muted">/</span>{" "}
+          {slotName(g.slot)} GAME
         </span>
         <span className="game-expiry" title={easternTime(g.expires_at)}>
           <Clock3 size={14} /> Player lock in <Countdown until={g.expires_at} />
@@ -196,11 +205,13 @@ export function GameView({ gameId }: { gameId: string }) {
         <div>
           <div className="eyebrow">TRUST YOUR NEXT MOVE</div>
           <h1>
-            {g.slot}
+            {slotName(g.slot)}
             <span> / </span>DEAL OR NO DEAL
           </h1>
         </div>
-        <span className="outlined-tag">FULL PPR</span>
+        <span className="outlined-tag">
+          {config.key === "nba" ? "ESPN POINTS · WEEKLY" : "FULL PPR"}
+        </span>
       </div>
       <SlotProgress slots={week?.slots || []} current={g.slot} />
       {!popupKey && <ErrorNotice error={action.error} />}
@@ -230,7 +241,9 @@ export function GameView({ gameId }: { gameId: string }) {
                   : activeOffer
                     ? "A sure thing, or a little more faith in your case?"
                     : completed
-                      ? "One more piece of your Sunday, locked in."
+                      ? config.key === "nba"
+                        ? "One more piece of your week, locked in."
+                        : "One more piece of your Sunday, locked in."
                       : final
                         ? "Your original pick, or one last change of heart?"
                         : "The player lock has passed. You can restart this unfilled slot."}
@@ -322,7 +335,7 @@ export function GameView({ gameId }: { gameId: string }) {
                     </div>
                     <div className="dealer-points">
                       {points(activeOffer.player.projection)}
-                      <small>PROJECTED PPR</small>
+                      <small>PROJECTED {config.unit}</small>
                     </div>
                   </div>
                   <p id="banker-offer-prompt" className="banker-offer-prompt">
@@ -415,7 +428,8 @@ export function GameView({ gameId }: { gameId: string }) {
                   ref={popupRef}
                 >
                   <div className="complete-badge" id="player-locked-title">
-                    <Trophy size={19} /> {g.slot} LOCKED IN
+                    <Trophy size={19} /> {slotName(g.slot).toUpperCase()} LOCKED
+                    IN
                   </div>
                   <div className="dealer-player">
                     <TeamLogo team={g.awarded_player.team} size={54} />
@@ -423,13 +437,16 @@ export function GameView({ gameId }: { gameId: string }) {
                       <h3>{g.awarded_player.name}</h3>
                       <span>
                         {g.awarded_player.team} ·{" "}
-                        {points(g.awarded_player.projection)} projected PPR
+                        {points(g.awarded_player.projection)} projected{" "}
+                        {config.unit}
                         <PlayerMatchup player={g.awarded_player} />
                       </span>
                     </div>
                   </div>
                   <p id="player-locked-prompt">
-                    Your score will use his actual points on game day.
+                    {config.key === "nba"
+                      ? "Your score will use their actual points from every game this week."
+                      : "Your score will use their actual points on game day."}
                   </p>
                   <Link href="/play" className="button primary">
                     {week?.next_slot ? "Next lineup slot" : "View your lineup"}
@@ -460,8 +477,8 @@ export function GameView({ gameId }: { gameId: string }) {
               <div className="case-hint">
                 <Trophy size={16} />
                 <span>
-                  {g.awarded_player.name} locked in at {g.slot}. Every case is
-                  revealed.
+                  {g.awarded_player.name} locked in at {slotName(g.slot)}. Every
+                  case is revealed.
                 </span>
                 <button
                   type="button"
@@ -534,7 +551,7 @@ export function GameView({ gameId }: { gameId: string }) {
                     </div>
                     <p>
                       {points(offer.player.projection)}{" "}
-                      <span>PROJECTED PPR</span>
+                      <span>PROJECTED {config.unit}</span>
                       <PlayerMatchup player={offer.player} />
                     </p>
                   </div>

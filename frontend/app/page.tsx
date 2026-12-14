@@ -11,13 +11,15 @@ import {
   Trophy,
   Users,
 } from "lucide-react";
-import { useWeek } from "@/components/providers";
-import { SLOTS } from "@/lib/types";
+import { useSport, useWeek } from "@/components/providers";
+import { slotLabel } from "@/lib/sport";
 import { easternTime, points } from "@/lib/api";
 import { TeamLogo } from "@/components/ui";
 
 export default function Home() {
   const { data: week, error } = useWeek();
+  const { config, sport } = useSport();
+  const nba = sport === "nba";
   const filled = week?.slots.filter((s) => s.player).length ?? 0;
   return (
     <div className="home-page">
@@ -27,7 +29,10 @@ export default function Home() {
             <span className="live-dot" /> THE FIELD IS YOURS
           </div>
           <h1>Make your next great call.</h1>
-          <p>A little strategy. A little nerve. A whole lot of football.</p>
+          <p>
+            A little strategy. A little nerve. A whole lot of{" "}
+            {nba ? "basketball" : "football"}.
+          </p>
         </div>
         <Link href="/how-to-play" className="text-link">
           New here? Learn the rules <ArrowUpRight size={16} />
@@ -57,7 +62,8 @@ export default function Home() {
             <ArrowRight size={20} />
           </Link>
           <div className="hero-fine">
-            <ShieldCheck size={14} /> Free to play <span>•</span> Full PPR
+            <ShieldCheck size={14} /> Free to play <span>•</span>{" "}
+            {nba ? "ESPN points" : "Full PPR"}
             scoring <span>•</span> A new game every week
           </div>
         </div>
@@ -97,17 +103,19 @@ export default function Home() {
       <section className="week-strip">
         <div className="week-strip-title">
           <div className="calendar-icon">
-            <span>NFL</span>
+            <span>{config.label}</span>
             <strong>{week?.week.toString().padStart(2, "0") || "—"}</strong>
           </div>
           <div>
             <div className="small-caps">
-              {week ? `${week.season} REGULAR SEASON` : "WEEKLY CONTEST"}
+              {week ? `${week.season} SEASON` : "WEEKLY CONTEST"}
             </div>
             <h3>
               {week
                 ? `Week ${week.week} is ${week.is_open ? "on the clock" : "locked"}.`
-                : "Your next Sunday starts here."}
+                : nba
+                  ? "Your next week starts here."
+                  : "Your next Sunday starts here."}
             </h3>
           </div>
         </div>
@@ -116,7 +124,11 @@ export default function Home() {
           <div>
             <small>LINEUP DEADLINE</small>
             <strong>
-              {week ? easternTime(week.closes_at) : "Sunday · 1:00 PM ET"}
+              {week
+                ? easternTime(week.closes_at)
+                : nba
+                  ? "Monday · first tip"
+                  : "Sunday · 1:00 PM ET"}
             </strong>
           </div>
         </div>
@@ -149,7 +161,7 @@ export default function Home() {
             </span>
           </div>
           <div className="mini-slots">
-            {SLOTS.map((slot, index) => {
+            {config.slots.map((slot, index) => {
               const player = week?.slots.find((s) => s.slot === slot)?.player;
               return (
                 <Link
@@ -157,7 +169,7 @@ export default function Home() {
                   href={player ? "/lineup" : "/play"}
                   className={`mini-slot ${player ? "filled" : index === filled ? "current" : ""}`}
                 >
-                  <span className="slot-name">{slot}</span>
+                  <span className="slot-name">{slotLabel(config, slot)}</span>
                   {player ? (
                     <TeamLogo team={player.team} size={32} />
                   ) : index === filled ? (
@@ -183,7 +195,10 @@ export default function Home() {
           </div>
           <div className="panel-foot">
             <span>
-              <span className="live-dot" /> Six games. Six players. Your Sunday.
+              <span className="live-dot" />{" "}
+              {nba
+                ? "Six games. Six players. Every game this week."
+                : "Six games. Six players. Your Sunday."}
             </span>
             <Link href="/play">
               {filled === 6 ? "View lineup" : "Build my lineup"}
@@ -216,8 +231,10 @@ export default function Home() {
           <div className="how-step">
             <span>03</span>
             <div>
-              <h3>Let Sunday do the talking</h3>
-              <p>Real NFL points. Your spot on the board.</p>
+              <h3>
+                {nba ? "Let the box score talk" : "Let Sunday do the talking"}
+              </h3>
+              <p>Real {config.label} points. Your spot on the board.</p>
             </div>
           </div>
           <Link href="/how-to-play" className="text-link">

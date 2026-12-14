@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { api, points } from "@/lib/api";
-import { SLOTS, type LineupSlot } from "@/lib/types";
+import type { LineupSlot } from "@/lib/types";
+import { slotLabel } from "@/lib/sport";
+import { useSport } from "./providers";
 import {
   ErrorNotice,
   Loading,
@@ -30,6 +32,7 @@ type Matchup = {
 };
 
 function TeamHeading({ team, yours }: { team: MatchupTeam; yours: boolean }) {
+  const { config } = useSport();
   return (
     <div
       className={`matchup-team-heading ${yours ? "your-team" : "opponent-team"}`}
@@ -52,12 +55,13 @@ function TeamHeading({ team, yours }: { team: MatchupTeam; yours: boolean }) {
             0,
           ),
         )}
-        <small>PROJECTED PPR</small>
+        <small>PROJECTED {config.unit}</small>
       </span>
-      <TeamLogo team={team.favorite_team || "NFL"} size={44} />
+      <TeamLogo team={team.favorite_team || "NFL"} sport="nfl" size={44} />
       <h2>@{team.username}</h2>
       <small>
-        {team.slots.filter((s) => s.player).length}/6 filled · Full PPR
+        {team.slots.filter((s) => s.player).length}/6 filled · {config.label}{" "}
+        {config.scoring}
       </small>
     </div>
   );
@@ -94,6 +98,7 @@ function PlayerRow({ slot }: { slot?: MatchupTeam["slots"][number] }) {
 
 function MatchupView({ id, week }: { id: string; week: string }) {
   const router = useRouter();
+  const { config } = useSport();
   const query = useQuery({
     queryKey: ["rivalry-matchup", id, week],
     queryFn: () =>
@@ -155,7 +160,7 @@ function MatchupView({ id, week }: { id: string; week: string }) {
                 <span>YOUR LINEUP</span>
                 <span>OPPONENT LINEUP</span>
               </div>
-              {SLOTS.map((slot) => (
+              {config.slots.map((slot) => (
                 <div
                   className="matchup-player-pair"
                   key={slot}
@@ -164,7 +169,9 @@ function MatchupView({ id, week }: { id: string; week: string }) {
                   <PlayerRow
                     slot={data.you.slots.find((s) => s.slot === slot)}
                   />
-                  <span className="matchup-slot">{slot}</span>
+                  <span className="matchup-slot">
+                    {slotLabel(config, slot)}
+                  </span>
                   <PlayerRow
                     slot={data.opponent.slots.find((s) => s.slot === slot)}
                   />
@@ -173,8 +180,8 @@ function MatchupView({ id, week }: { id: string; week: string }) {
             </section>
             <p className="footnote">
               Empty slots score zero. Projections are shown as a reference;
-              actual full-PPR points decide the winner. Scores refresh every 30
-              seconds and remain provisional until finalized.
+              actual {config.scoring} points decide the winner. Scores refresh
+              every 30 seconds and remain provisional until finalized.
             </p>
           </>
         )
